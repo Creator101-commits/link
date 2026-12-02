@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Design Tokens
 
-private extension Color {
+extension Color {
     static let bridgeCard = Color.primary.opacity(0.06)
     static let bridgeCardHover = Color.primary.opacity(0.05)
     static let bridgeFill = Color.primary.opacity(0.08)
@@ -37,7 +37,7 @@ struct LinkGlass: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func bridgeGlass(radius: CGFloat = 12) -> some View {
         modifier(LinkGlass(radius: radius))
     }
@@ -717,6 +717,9 @@ struct LinkMenuView: View {
     @ObservedObject var deviceStatus: LinkDeviceStatus = LinkDeviceStatus.shared
     @ObservedObject var callManager: LinkCallManager = LinkCallManager.shared
     @State private var expandedNotifApps: Set<String> = []
+    /// Second status item for the Clock tool. Written to UserDefaults only, so
+    /// this view never links the clock stack; ClockStatusController observes it.
+    @AppStorage("clock.showInMenuBar") private var showClockInMenuBar = true
 
     private var isPairedOrConnected: Bool {
         model.isConnected || model.pairedDevice != nil || !model.connectedDevicesList.isEmpty
@@ -1749,6 +1752,18 @@ struct LinkMenuView: View {
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity)
                             }
+                        }
+                    }
+                }
+
+                settingsSection(title: "Clock") {
+                    LinkCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            settingsToggleRow(
+                                title: "Show Clock in menu bar",
+                                subtitle: "Add a second menu bar item with world clocks, a time scroller and your calendar.",
+                                isOn: $showClockInMenuBar
+                            )
                         }
                     }
                 }

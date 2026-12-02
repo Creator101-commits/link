@@ -117,6 +117,8 @@ case "phone-internet":
         LinkPhoneInternet.shared.state = .connected(ssid: "Pixel 8 Hotspot")
         LinkWifiShare.shared.state = .idle
     }
+case "clock-main", "clock-scroller", "clock-calendar", "clock-search", "clock-settings":
+    injectClockState(screen)
 default:
     FileHandle.standardError.write("unknown screen: \(screen)\n".data(using: .utf8)!)
     exit(2)
@@ -250,10 +252,130 @@ func injectSampleTransfers() {
     fileManager.transfers = [active, done, failed]
 }
 
+// MARK: - Clock snapshot state
+
+/// Deterministic Clock popover state. Sample places: Home (pinned to
+/// America/Chicago), New York, London, Tokyo, Hyderabad; New York + London are
+/// flagged for the menu bar. No EventKit prompts, no status item, no monitors.
+func injectClockState(_ screen: String) {
+    MainActor.assumeIsolated {
+        let model = ClockModel.shared
+        let cal = ClockCalendar.shared
+        ClockModel.clockMenuBarEnabled = false
+        ClockHome.snapshotTimeZoneID = "America/Chicago"
+        ClockMenuView.snapshotMode = true
+        ClockMenuView.snapshotShowSettings = (screen == "clock-settings")
+        ClockMenuView.snapshotShowAddPlace = (screen == "clock-search")
+
+        // Reset persisted settings so each screen is deterministic regardless of
+        // run order (clock.settings survives in UserDefaults between invocations).
+        model.settings.calendarEnabled = false
+        model.settings.upcomingEvents = false
+        model.settings.remindersEnabled = false
+        model.settings.meetingAlertEnabled = false
+        model.settings.scrollerEnabled = true
+        model.settings.scrollerRange = .oneDay
+        model.settings.sortBy = .manual
+        model.settings.pinned = false
+        model.settings.timeFormat24 = false
+        model.settings.showSeconds = false
+        model.settings.dayDisplay = .relative
+        model.settings.textSize = .standard
+        model.settings.showSunriseSunset = true
+        model.homeInMenuBar = false
+        model.setScroller(0)
+
+        model.places = [
+            ClockPlace(name: "New York", timeZoneID: "America/New_York",
+                       detail: "New York, United States", latitude: 40.71, longitude: -74.01,
+                       population: 8336817, showInMenuBar: true, order: 0),
+            ClockPlace(name: "London", timeZoneID: "Europe/London",
+                       detail: "London, United Kingdom", latitude: 51.51, longitude: -0.13,
+                       population: 8908081, showInMenuBar: true, order: 1),
+            ClockPlace(name: "Tokyo", timeZoneID: "Asia/Tokyo",
+                       detail: "Tokyo, Japan", latitude: 35.68, longitude: 139.69,
+                       population: 13960000, showInMenuBar: false, order: 2),
+            ClockPlace(name: "Hyderabad", timeZoneID: "Asia/Kolkata",
+                       detail: "Hyderabad, India", latitude: 17.38, longitude: 78.49,
+                       population: 6993262, showInMenuBar: false, order: 3),
+        ]
+
+        switch screen {
+        case "clock-scroller":
+            model.settings.scrollerEnabled = true
+            model.setScroller(3 * 3600) // shifted +3h
+        case "clock-calendar":
+            model.settings.calendarEnabled = true
+            model.settings.upcomingEvents = true
+            model.settings.remindersEnabled = true
+            model.settings.meetingAlertEnabled = false
+            cal.authorizationStatus = .authorized
+            cal.reminderStatus = .authorized
+            let now = Date()
+            func mk(_ id: String, _ title: String, _ start: Date, _ end: Date,
+                    _ calTitle: String, _ join: String?) -> ClockCalendar.Event {
+                ClockCalendar.Event(id: id, title: title, start: start, end: end,
+                                    isAllDay: false, calendarTitle: calTitle,
+                                    joinURL: join.flatMap { URL(string: $0) },
+                                    eventIdentifier: nil, calendarItemID: nil,
+                                    writableCalendarID: nil)
+            }
+            let calD = Calendar.current
+            let tomorrow = calD.date(byAdding: .day, value: 1, to: now) ?? now
+            cal.events = [
+                mk("e1", "Team Standup", now.addingTimeInterval(3600), now.addingTimeInterval(5400),
+                   "Work", "https://us02web.zoom.us/j/123456789"),
+                mk("e2", "1:1 with Sarah", tomorrow.addingTimeInterval(7200), tomorrow.addingTimeInterval(9000),
+                   "Work", "https://meet.google.com/abc-defg-hij"),
+                mk("e3", "Dentist", now.addingTimeInterval(18000), now.addingTimeInterval(18900),
+                   "Personal", nil),
+            ]
+            cal.reminders = [
+                ClockCalendar.Reminder(id: "r1", title: "Buy groceries",
+                                       due: now.addingTimeInterval(7200),
+                                       timeZoneID: nil, completed: false),
+                ClockCalendar.Reminder(id: "r2", title: "Call the dentist",
+                                       due: tomorrow.addingTimeInterval(3600),
+                                       timeZoneID: nil, completed: false),
+            ]
+            cal.selectedDay = now
+            cal.visibleMonth = now
+        case "clock-search":
+            // Pre-load the real city dataset so search("lon") returns London.
+            for path in ["Resources/cities.tsv", "../Resources/cities.tsv"] {
+                if let s = try? String(contentsOfFile: path, encoding: .utf8) {
+                    ClockCityIndex.shared.load(tsv: s)
+                    break
+                }
+            }
+        default:
+            break
+        }
+    }
+}
+
+/// Renders the add-place search sheet standalone with a fixed "lon" query.
+private struct ClockSearchShot: View {
+    @State private var q = "lon"
+    @State private var res: [ClockSearchResult] = []
+    var body: some View {
+        AddPlaceSheet(query: $q, results: $res) { _ in }
+            .frame(width: 360, height: 460)
+            .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
 // MARK: - Render window
 
 let appearance: NSAppearance.Name = (mode == "dark") ? .darkAqua : .aqua
-let hosting = NSHostingController(rootView: LinkMenuView(model: model))
+let isClock = screen.hasPrefix("clock-")
+let hosting: NSHostingController<AnyView>
+if isClock {
+    let root: AnyView = AnyView(ClockMenuView())
+    hosting = NSHostingController(rootView: root)
+} else {
+    hosting = NSHostingController(rootView: AnyView(LinkMenuView(model: model)))
+}
 if #available(macOS 13.0, *) {
     hosting.sizingOptions = [.preferredContentSize]
 }

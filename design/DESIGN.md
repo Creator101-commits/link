@@ -88,6 +88,21 @@ Popover chrome: remove the forced `darkAqua` appearance and the custom window ba
 
 Motion: tab content cross-fades 0.15 s ease-out; status dot breathes only while connecting; respect Reduce Motion (no breathing).
 
+## Mac — Clock menu-bar tool (width 360)
+
+A second `NSStatusItem` in the same app, a Clocker-style world clock that reuses the popover material, cards, monochrome palette and blue accent — no new visual language. Same animated popover and spring entrance as Link; the two panels are mutually exclusive via `PopoverCoordinator`.
+
+Top to bottom:
+
+1. **Header** — `clock` SF Symbol + "Clock" title, trailing settings gear (or back chevron on the settings page) and a "Back to now" accent text button while the scroller is shifted.
+2. **PLACES** — section header with a sort menu and a `+` add button. Each place is a card row: leading day/night SF Symbol (`sun.max` orange / `moon.stars` indigo, 22 pt tile), label 13 semibold + a second line of time (monospaced digits) · day · weekend tag, then offset ("5h 30m ahead") and sunrise–sunset for city places. Trailing menu-bar checkmark. Rows reorder by drag (Home pinned first); click copies "Label: time, day" with a toast; right-click offers Rename / Show in menu bar / Copy / Remove.
+3. **TIME SCROLLER** — card with slider, ‹ › 15-minute steppers and a "+3h" readout; ←/→ keys nudge 15 min and ⌥R resets while the panel is open.
+4. **TYPE A TIME** — card with a text field ("3pm, 15:30, 9am tomorrow, in Tokyo") and Set button; errors show Clocker's wording.
+5. **CALENDAR** (optional) — month grid with event/reminder dots (selected day accented, adjacent-month days dimmed), that day's events + reminders, and an UPCOMING card (today/tomorrow, "+N more"). Join buttons detect Zoom/Meet/Teams/Webex/FaceTime links.
+6. **Settings page** — grouped cards (TIME, CLOCKS, CALENDAR & EVENTS, MENU BAR, GENERAL) with `.checkbox` toggles and trailing pickers, a Carbon hotkey recorder, pin-to-floating-window, and Export/Import JSON.
+
+Menu bar: flagged places render as status-item text (Standard "NYC 3:41 PM | LDN 8:41 PM" or Compact stacked lines), falling back to a `clock` template glyph when none are chosen; ≥3 places shows Clocker's crowded-items hint. Meeting alerts surface as a small `NSPanel` anchored under the status item one minute before start (Join/Dismiss, 8 s auto-hide), and the next meeting title can appear in the menu bar 30 min ahead.
+
 ## Android — "an Apple app, on Android"
 
 Apple visual language, Android mechanics: edge-to-edge with proper insets, system Back always works, 48 dp touch targets, sp text, system dialogs/sheets/share sheet.

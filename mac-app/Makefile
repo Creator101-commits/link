@@ -15,7 +15,15 @@ MACOS_MIN ?= 13.0
 ARCH ?= $(shell uname -m)
 SWIFT_TARGET = -target $(ARCH)-apple-macosx$(MACOS_MIN)
 
-SWIFT_SOURCES = Sources/main.swift Sources/LinkNotificationModels.swift Sources/LinkFileTransferModels.swift Sources/AXNotificationObserver.swift Sources/LinkNotificationManager.swift Sources/LinkFileTransferManager.swift Sources/LinkServer.swift Sources/LinkBluetoothRelay.swift Sources/FastLinkManager.swift Sources/LinkModel.swift Sources/LinkMenuView.swift Sources/LinkDeviceStatus.swift Sources/LinkCallManager.swift Sources/LinkPhoneInternet.swift Sources/LinkWifiJoiner.swift Sources/LinkWifiShare.swift
+SWIFT_SOURCES = Sources/main.swift Sources/LinkNotificationModels.swift Sources/LinkFileTransferModels.swift Sources/AXNotificationObserver.swift Sources/LinkNotificationManager.swift Sources/LinkFileTransferManager.swift Sources/LinkServer.swift Sources/LinkBluetoothRelay.swift Sources/FastLinkManager.swift Sources/LinkModel.swift Sources/LinkMenuView.swift Sources/LinkDeviceStatus.swift Sources/LinkCallManager.swift Sources/LinkPhoneInternet.swift Sources/LinkWifiJoiner.swift Sources/LinkWifiShare.swift Sources/PopoverSupport.swift Sources/Clock/ClockPlace.swift Sources/Clock/ClockFormat.swift Sources/Clock/ClockSolar.swift Sources/Clock/ClockTimeParser.swift Sources/Clock/ClockSearch.swift Sources/Clock/ClockModel.swift Sources/Clock/ClockMenuView.swift Sources/Clock/ClockCalendar.swift Sources/Clock/ClockHotKey.swift Sources/Clock/ClockStatusController.swift
+
+# Pure-logic clock files that unit tests exercise without the AppKit/EventKit stack.
+CLOCK_PURE = Sources/Clock/ClockPlace.swift Sources/Clock/ClockFormat.swift Sources/Clock/ClockSolar.swift Sources/Clock/ClockTimeParser.swift Sources/Clock/ClockSearch.swift
+# The full clock stack (model/view/calendar/hotkey/status item) for tests that
+# touch ClockModel/ClockCalendar; requires the EventKit+Carbon frameworks below.
+CLOCK_ALL = $(CLOCK_PURE) Sources/Clock/ClockModel.swift Sources/Clock/ClockMenuView.swift Sources/Clock/ClockCalendar.swift Sources/Clock/ClockHotKey.swift Sources/Clock/ClockStatusController.swift Sources/PopoverSupport.swift
+# EventKit (calendar/reminders) + Carbon (global hotkey) are needed by the clock.
+CLOCK_FRAMEWORKS = -framework EventKit -framework Carbon
 
 all: $(APP_NAME)
 
@@ -30,7 +38,7 @@ $(APP_NAME): $(SWIFT_SOURCES) Info.plist ShareExtension/Info.plist ShareExtensio
 		"$$ACTOOL" Resources/Link.icon --compile .build-icon --platform macosx --minimum-deployment-target $(MACOS_MIN) --app-icon Link --output-partial-info-plist .build-icon/partial.plist >/dev/null 2>&1 && cp .build-icon/Assets.car $(RESOURCES)/Assets.car || true; \
 		rm -rf .build-icon; \
 	fi
-	swiftc $(SWIFT_SOURCES) -o $(MACOS)/Link -wmo -framework AppKit -framework SwiftUI -framework Network -framework CryptoKit -framework CoreImage -framework CoreText -framework UserNotifications -framework ApplicationServices -framework UniformTypeIdentifiers -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation $(SWIFT_TARGET) -O
+	swiftc $(SWIFT_SOURCES) -o $(MACOS)/Link -wmo -framework AppKit -framework SwiftUI -framework Network -framework CryptoKit -framework CoreImage -framework CoreText -framework UserNotifications -framework ApplicationServices -framework UniformTypeIdentifiers -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation $(CLOCK_FRAMEWORKS) $(SWIFT_TARGET) -O
 	@cp ShareExtension/Info.plist $(SHARE_APPEX)/Contents/Info.plist
 	@cp Resources/Link.icns $(SHARE_APPEX)/Contents/Resources/Link.icns 2>/dev/null || true
 	swiftc ShareExtension/ShareController.swift -module-name LinkShare -o $(SHARE_APPEX)/Contents/MacOS/LinkShare -framework AppKit -framework Foundation -framework UniformTypeIdentifiers -Xlinker -e -Xlinker _NSExtensionMain $(SWIFT_TARGET) -O
@@ -87,7 +95,7 @@ clean:
 .PHONY: test
 test:
 	@mkdir -p .build-tests
-	swiftc Tests/LinkTests.swift Sources/LinkNotificationModels.swift Sources/LinkFileTransferModels.swift Sources/AXNotificationObserver.swift Sources/LinkNotificationManager.swift Sources/LinkFileTransferManager.swift Sources/LinkServer.swift Sources/LinkBluetoothRelay.swift Sources/FastLinkManager.swift Sources/LinkModel.swift Sources/LinkMenuView.swift Sources/LinkDeviceStatus.swift Sources/LinkCallManager.swift Sources/LinkPhoneInternet.swift Sources/LinkWifiJoiner.swift Sources/LinkWifiShare.swift -o .build-tests/LinkTests -framework AppKit -framework SwiftUI -framework Network -framework CryptoKit -framework CoreImage -framework CoreText -framework UserNotifications -framework ApplicationServices -framework UniformTypeIdentifiers -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation $(SWIFT_TARGET)
+	swiftc Tests/LinkTests.swift Sources/LinkNotificationModels.swift Sources/LinkFileTransferModels.swift Sources/AXNotificationObserver.swift Sources/LinkNotificationManager.swift Sources/LinkFileTransferManager.swift Sources/LinkServer.swift Sources/LinkBluetoothRelay.swift Sources/FastLinkManager.swift Sources/LinkModel.swift Sources/LinkMenuView.swift Sources/LinkDeviceStatus.swift Sources/LinkCallManager.swift Sources/LinkPhoneInternet.swift Sources/LinkWifiJoiner.swift Sources/LinkWifiShare.swift $(CLOCK_ALL) -o .build-tests/LinkTests -framework AppKit -framework SwiftUI -framework Network -framework CryptoKit -framework CoreImage -framework CoreText -framework UserNotifications -framework ApplicationServices -framework UniformTypeIdentifiers -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation $(CLOCK_FRAMEWORKS) $(SWIFT_TARGET)
 	@.build-tests/LinkTests
 	@rm -rf .build-tests
 
@@ -96,7 +104,7 @@ test:
 SNAPSHOT_SOURCES = $(filter-out Sources/main.swift,$(SWIFT_SOURCES)) scripts/snapshot/main.swift
 SNAPSHOT_BIN = .build-snapshot/LinkSnapshot
 SNAPSHOT_DIR = ../design/screenshots
-SNAPSHOT_SCREENS = not-paired devices notifications transfers settings call-ringing apps-settings wifi-share phone-internet
+SNAPSHOT_SCREENS = not-paired devices notifications transfers settings call-ringing apps-settings wifi-share phone-internet clock-main clock-scroller clock-calendar clock-search clock-settings
 SNAPSHOT_MODES = light dark
 
 snapshots: $(SNAPSHOT_BIN)
@@ -110,4 +118,4 @@ snapshots: $(SNAPSHOT_BIN)
 
 $(SNAPSHOT_BIN): $(SNAPSHOT_SOURCES)
 	@mkdir -p .build-snapshot
-	swiftc $(SNAPSHOT_SOURCES) -o $(SNAPSHOT_BIN) -framework AppKit -framework SwiftUI -framework Network -framework CryptoKit -framework CoreImage -framework CoreText -framework UserNotifications -framework ApplicationServices -framework UniformTypeIdentifiers -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation $(SWIFT_TARGET)
+	swiftc $(SNAPSHOT_SOURCES) -o $(SNAPSHOT_BIN) -framework AppKit -framework SwiftUI -framework Network -framework CryptoKit -framework CoreImage -framework CoreText -framework UserNotifications -framework ApplicationServices -framework UniformTypeIdentifiers -framework CoreBluetooth -framework CoreWLAN -framework CoreLocation $(CLOCK_FRAMEWORKS) $(SWIFT_TARGET)

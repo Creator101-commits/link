@@ -38,6 +38,14 @@
     <string>Allow Link to send files from your Documents folder to your Android phone.</string>
     <key>NSDownloadsFolderUsageDescription</key>
     <string>Allow Link to save incoming files and send files from your Downloads folder.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Link shows your calendar events and upcoming meetings in the Clock menu bar tool. Events are read locally and never leave your Mac.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Link shows your calendar events and upcoming meetings in the Clock menu bar tool. Events are read locally and never leave your Mac.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Link lets you set reminders in any time zone from the Clock menu bar tool. Reminders stay on your Mac.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>Link lets you set reminders in any time zone from the Clock menu bar tool. Reminders stay on your Mac.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

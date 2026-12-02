@@ -74,6 +74,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.servicesProvider = self
         setupStatusItem()
         setupPopover()
+        // Second menu-bar status item for the Clock tool (respects the
+        // "Show Clock in menu bar" toggle in Settings).
+        ClockStatusController.shared.applyVisibility()
     }
     
     private func setupStatusItem() {
@@ -105,8 +108,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func setupPopover() {
         let pop = NSPopover()
         pop.behavior = .transient
-        pop.animates = false
+        // Native open animation; the SwiftUI entrance on the content root adds
+        // the scale/fade. animates is toggled off around close() so the custom
+        // fade doesn't double-animate (see closePopoverAnimated).
+        pop.animates = true
         pop.delegate = self
+        PopoverCoordinator.shared.register(self) { [weak self] in
+            self?.closePopoverAnimated()
+        }
         // The NSHostingController is created lazily in showPopover and released
         // in popoverDidClose so the SwiftUI view tree isn't kept alive while
         // the popover is closed.
@@ -182,8 +191,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showPopover(forceBringToFront: Bool = false) {
         guard let button = statusItem?.button, let pop = popover else { return }
+        // Only one menu-bar popover at a time: showing Link closes Clock.
+        PopoverCoordinator.shared.claim(self)
         if pop.contentViewController == nil {
-            let hostingController = NSHostingController(rootView: LinkMenuView(model: model))
+            let hostingController = NSHostingController(rootView: LinkMenuView(model: model).popoverEntrance())
             if #available(macOS 13.0, *) {
                 hostingController.sizingOptions = [.preferredContentSize]
             }
@@ -200,9 +211,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         // Reopened mid-close (e.g. Finder share or drag-and-drop): the popover is
-        // still shown, so cancel the close and animate back in. Setting alphaValue
-        // directly would not stop the in-flight animator() fade to 0.
-        var didOpen = false
+        // still shown, so cancel the close and fade the window back up. Setting
+        // alphaValue directly would not stop the in-flight animator() fade to 0.
         var resumingFromClose = false
         if isAnimatingClose {
             isAnimatingClose = false
@@ -211,21 +221,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         if !pop.isShown {
+            // animates = true gives the native open animation; the SwiftUI
+            // entrance on the content root adds the scale/fade.
             pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            didOpen = true
         }
 
         if let window = pop.contentViewController?.view.window {
             window.collectionBehavior = Self.popoverWindowBehavior
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
+            if resumingFromClose {
+                resumeFromCloseAnimation(window: window)
+            }
         }
 
         applyPopoverSize()
-
-        if didOpen || resumingFromClose {
-            animatePopoverIn(resumingFromClose: resumingFromClose)
-        }
 
         if forceBringToFront {
             // Restore standard transient click-outside dismissal once the Finder context menu action settles
@@ -238,33 +248,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     // MARK: - Open / Close Animation
-    // NSPopover's built-in animation is off (it fights the resize right after
-    // showing), so we fade the popover window and slide its content instead.
+    // Open motion comes from NSPopover's native animation (animates = true) plus
+    // the SwiftUI entrance on the content root. Close keeps the custom fade.
 
     private static let openDuration: TimeInterval = 0.2
     private static let closeDuration: TimeInterval = 0.14
     private static let slideDistance: CGFloat = 8
 
-    /// `resumingFromClose`: the popover is mid fade-out, so fade back up from its
-    /// current alpha instead of starting at 0 (which would flicker).
-    private func animatePopoverIn(resumingFromClose: Bool = false) {
-        guard let view = popover?.contentViewController?.view, let window = view.window else { return }
-        isAnimatingClose = false
+    /// Reopened while the close fade was still running: fade the window back to
+    /// full opacity and drop the slide so the content is clean.
+    private func resumeFromCloseAnimation(window: NSWindow) {
+        guard let view = popover?.contentViewController?.view else { return }
         view.layer?.removeAnimation(forKey: "bridgeSlide")
-        if !resumingFromClose {
-            window.alphaValue = 0
-        }
-
-        if !resumingFromClose && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            view.wantsLayer = true
-            let slide = CABasicAnimation(keyPath: "transform.translation.y")
-            slide.fromValue = Self.slideDistance  // start slightly up, toward the menu bar
-            slide.toValue = 0
-            slide.duration = Self.openDuration
-            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.0)
-            view.layer?.add(slide, forKey: "bridgeSlide")
-        }
-
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = Self.openDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -275,7 +270,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func closePopoverAnimated() {
         guard let pop = popover, pop.isShown, !isAnimatingClose else { return }
         guard let view = pop.contentViewController?.view, let window = view.window else {
+            pop.animates = false
             pop.close()
+            pop.animates = true
             return
         }
         isAnimatingClose = true
@@ -304,7 +301,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self = self, self.isAnimatingClose, generation == self.closeGeneration else { return }
             self.isAnimatingClose = false
             self.isFinishingAnimatedClose = true  // keep the delegate from resetting the debounce
+            // Disable the native animation just for this close so it doesn't
+            // play on top of the custom fade, then restore it for the next open.
+            pop.animates = false
             pop.close()  // close() skips popoverShouldClose, so this doesn't loop
+            pop.animates = true
             view.layer?.removeAnimation(forKey: "bridgeSlide")
             window.alphaValue = 1
         })

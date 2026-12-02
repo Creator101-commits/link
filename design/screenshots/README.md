@@ -16,6 +16,16 @@ Visual reference captures for the Link rebrand (see `../DESIGN.md`). Mac shots r
 
 Note: captured via `cacheDisplay` fallback (Screen Recording permission not granted to the capture process), so popover vibrancy/materials render as the window background color rather than live material.
 
+## macOS — Clock (second menu-bar item, 360pt wide)
+
+The Clock popover renders `ClockMenuView` in the same harness with injected places (Home = America/Chicago, New York, London, Tokyo, Hyderabad) and deterministic settings; EventKit is faked via `snapshotEvents`/`snapshotReminders`, so no calendar access is requested.
+
+- `mac-clock-main-light.png` / `mac-clock-main-dark.png` — places list (day/night icon, time, day, offset, sunrise/sunset) with the time scroller and type-a-time field
+- `mac-clock-scroller-light.png` / `mac-clock-scroller-dark.png` — time scroller shifted +3h; rows show shifted times and the header offers "Back to now"
+- `mac-clock-calendar-light.png` / `mac-clock-calendar-dark.png` — month grid with event/reminder dots, selected-day list, and the upcoming events section
+- `mac-clock-search-light.png` / `mac-clock-search-dark.png` — add-place search sheet with the query "lon" (offline city index)
+- `mac-clock-settings-light.png` / `mac-clock-settings-dark.png` — Clock settings page (time format, scroller, calendar, menu bar, hotkey, pin, import/export)
+
 ## Android (Pixel 8, API 34)
 
 - `android-pairing-light.png` / `android-pairing-dark.png` — unpaired pairing screen

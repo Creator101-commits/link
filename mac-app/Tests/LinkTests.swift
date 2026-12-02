@@ -745,6 +745,218 @@ private func runPhaseAFeatureTests() {
     expect(LinkNotificationManager.appList(displayNames: [:], rules: [:]).isEmpty, "appList empty when no apps")
 }
 
+// MARK: - Clock (pure logic + a little MainActor-isolated model/calendar)
+
+private func utcDate(_ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int) -> Date {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "UTC")!
+    return c.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: mi))!
+}
+
+private func runClockOffsetAndDayTests() {
+    // Offset formatting.
+    expect(ClockFormat.offsetShort(minutes: 330) == "+5:30", "offsetShort +5:30, got \(ClockFormat.offsetShort(minutes: 330))")
+    expect(ClockFormat.offsetShort(minutes: -180) == "-3h", "offsetShort -3h")
+    expect(ClockFormat.offsetShort(minutes: 0) == "Same time", "offsetShort same time")
+    expect(ClockFormat.offsetShort(minutes: 90) == "+1:30", "offsetShort +1:30")
+    expect(ClockFormat.offsetShort(minutes: -840) == "-14h", "offsetShort -14h (date line)")
+    expect(ClockFormat.offsetLabel(minutes: 330) == "5h 30m ahead", "offsetLabel ahead")
+    expect(ClockFormat.offsetLabel(minutes: -180) == "3h behind", "offsetLabel behind")
+    expect(ClockFormat.offsetLabel(minutes: 0) == "Same time", "offsetLabel same")
+
+    // offsetMinutes between two real zones.
+    let ny = TimeZone(identifier: "America/New_York")!
+    let kolkata = TimeZone(identifier: "Asia/Kolkata")!
+    let summer = utcDate(2024, 6, 21, 12, 0)
+    // NY is EDT (UTC-4), Kolkata UTC+5:30 => +9:30 = 570 min.
+    expect(ClockFormat.offsetMinutes(place: kolkata, reference: ny, date: summer) == 570,
+           "NY->Kolkata offset should be +570")
+
+    // Relative day: place local calendar day vs reference (UTC).
+    let utc = TimeZone(identifier: "UTC")!
+    let kiritimati = TimeZone(identifier: "Pacific/Kiritimati")! // UTC+14
+    let pagoPago = TimeZone(identifier: "Pacific/Pago_Pago")!   // UTC-11
+    let auckland = TimeZone(identifier: "Pacific/Auckland")!   // UTC+12
+    // 2024-06-21 12:00 UTC -> Kiritimati is already June 22 => Tomorrow.
+    let noon = utcDate(2024, 6, 21, 12, 0)
+    expect(ClockFormat.dayLabel(date: noon, place: kiritimati, reference: utc,
+                                mode: .relative) == "Tomorrow", "Kiritimati at noon UTC = Tomorrow")
+    // Auckland (UTC+12) at noon UTC = June 22 00:00 -> also Tomorrow.
+    expect(ClockFormat.dayDifference(date: noon, place: auckland, reference: utc) == 1,
+           "Auckland day diff +1")
+    // Same-day check: London (UTC+1) at noon UTC = 13:00 June 21 => Today.
+    let london = TimeZone(identifier: "Europe/London")!
+    expect(ClockFormat.dayLabel(date: noon, place: london, reference: utc,
+                                mode: .relative) == "Today", "London at noon UTC = Today")
+    // 2024-06-21 02:00 UTC -> Pago Pago (UTC-11) = June 20 15:00 => Yesterday.
+    let early = utcDate(2024, 6, 21, 2, 0)
+    expect(ClockFormat.dayLabel(date: early, place: pagoPago, reference: utc,
+                                mode: .relative) == "Yesterday", "Pago Pago early UTC = Yesterday")
+    // Weekday + date modes.
+    expect(ClockFormat.dayLabel(date: noon, place: utc, reference: utc, mode: .weekday) == "Friday",
+           "weekday Friday for 2024-06-21")
+    expect(ClockFormat.dayLabel(date: noon, place: utc, reference: utc, mode: .date) == "Jun 21",
+           "date mode Jun 21")
+}
+
+private func runClockSolarTests() {
+    // NOAA sunrise/sunset. Reference values verified against timeanddate.com:
+    // London, 2024-06-21 -> sunrise ~04:43 BST (03:43 UTC), sunset ~21:21 BST.
+    let london = TimeZone(identifier: "Europe/London")!
+    let date = utcDate(2024, 6, 21, 12, 0) // midday so the solar day is unambiguous
+    let times = ClockSolar.sunTimes(latitude: 51.5074, longitude: -0.1278,
+                                    date: date, timeZone: london)
+    guard let sunrise = times.sunrise, let sunset = times.sunset else {
+        expect(false, "London solar times should not be nil")
+        return
+    }
+    // Convert the UTC instants to Europe/London wall-clock minutes-past-midnight.
+    var lc = Calendar(identifier: .gregorian); lc.timeZone = london
+    let srMin = lc.component(.hour, from: sunrise) * 60 + lc.component(.minute, from: sunrise)
+    let ssMin = lc.component(.hour, from: sunset) * 60 + lc.component(.minute, from: sunset)
+    // 04:43 = 283, 21:21 = 1281. Allow +/-2 minutes.
+    expect(abs(srMin - 283) <= 2, "London sunrise ~04:43 BST, got \(srMin/60):\(String(format:"%02d",srMin%60))")
+    expect(abs(ssMin - 1281) <= 2, "London sunset ~21:21 BST, got \(ssMin/60):\(String(format:"%02d",ssMin%60))")
+}
+
+private func runClockTimeParserTests() {
+    func p(_ s: String) -> ClockTimeParser.Parsed? { ClockTimeParser.parse(s) }
+
+    var r = p("3pm")
+    expect(r?.hour == 15 && r?.minute == 0, "parse '3pm' -> 15:00")
+    r = p("15:30")
+    expect(r?.hour == 15 && r?.minute == 30, "parse '15:30' -> 15:30")
+    r = p("3:30 pm")
+    expect(r?.hour == 15 && r?.minute == 30, "parse '3:30 pm' -> 15:30")
+    r = p("9am")
+    expect(r?.hour == 9 && r?.minute == 0, "parse '9am' -> 09:00")
+    r = p("9am tomorrow")
+    expect(r?.hour == 9 && r?.dayOffset == 1, "parse '9am tomorrow' -> +1 day")
+    r = p("8pm yesterday")
+    expect(r?.hour == 20 && r?.dayOffset == -1, "parse '8pm yesterday' -> -1 day")
+    r = p("noon")
+    expect(r?.hour == 12 && r?.minute == 0, "parse 'noon' -> 12:00")
+    r = p("midnight")
+    expect(r?.hour == 0 && r?.minute == 0, "parse 'midnight' -> 00:00")
+    r = p("7:05 in new york")
+    expect(r?.zoneQuery == "new york", "parse 'in <place>' zone query, got \(r?.zoneQuery ?? "nil")")
+    // Invalid inputs.
+    expect(p("hello") == nil, "'hello' should not parse")
+    expect(p("") == nil, "empty should not parse")
+    expect(p("25:99") == nil, "'25:99' out of range")
+    expect(p("13pm") == nil, "'13pm' invalid hour for meridiem")
+    expect(p("see you at 3") == nil, "prose should not parse")
+}
+
+private func runClockSearchTests() {
+    let cities = [
+        ClockCityRecord(name: "London", admin1: "England", country: "United Kingdom",
+                        timeZoneID: "Europe/London", latitude: 51.5, longitude: -0.12, population: 8908081),
+        ClockCityRecord(name: "Long Beach", admin1: "California", country: "United States",
+                        timeZoneID: "America/Los_Angeles", latitude: 33.7, longitude: -118.1, population: 466742),
+        ClockCityRecord(name: "Lyon", admin1: "Auvergne-Rhone-Alpes", country: "France",
+                        timeZoneID: "Europe/Paris", latitude: 45.7, longitude: 4.8, population: 522250),
+    ]
+    // "lon" -> London first (prefix + highest population among lon* matches).
+    let lon = ClockSearch.search("lon", cities: cities)
+    expect(lon.first?.name == "London", "search 'lon' first should be London, got \(lon.first?.name ?? "nil")")
+    // "IST" -> Asia/Kolkata via abbreviation (rank 900 beats city/tz matches).
+    let ist = ClockSearch.search("ist", cities: cities)
+    expect(ist.first?.timeZoneID == "Asia/Kolkata", "search 'IST' first should be Asia/Kolkata, got \(ist.first?.timeZoneID ?? "nil")")
+    // Exact city name ranks top.
+    let exact = ClockSearch.search("london", cities: cities)
+    expect(exact.first?.name == "London", "exact 'london' first")
+}
+
+private func runClockCalendarTests() {
+    // Meeting-link detection for each provider + a negative.
+    MainActor.assumeIsolated {
+        let zoom = "Join: https://us02web.zoom.us/j/123456789?pwd=abc"
+        expect(ClockCalendar.detectJoinURL(in: zoom)?.absoluteString.contains("zoom.us") == true,
+               "detect zoom.us link")
+        expect(ClockCalendar.provider(for: URL(string: "https://meet.google.com/abc-defg-hij")!) == .meet,
+               "provider meet")
+        expect(ClockCalendar.provider(for: URL(string: "https://teams.microsoft.com/l/meetup-join/x")!) == .teams,
+               "provider teams")
+        expect(ClockCalendar.provider(for: URL(string: "https://company.webex.com/meet/x")!) == .webex,
+               "provider webex")
+        expect(ClockCalendar.provider(for: URL(string: "facetime://+15551234567")!) == .facetime,
+               "provider facetime")
+        // Negative: plain link is generic, text without links is nil.
+        expect(ClockCalendar.provider(for: URL(string: "https://example.com/page")!) == .generic,
+               "plain URL should be generic provider")
+        expect(ClockCalendar.detectJoinURL(in: "no links in this note") == nil,
+               "text without URL should return nil")
+    }
+}
+
+private func runClockPrefsAndMenuBarTests() {
+    // Menu-bar text formatting (standard + compact).
+    let d = utcDate(2024, 6, 21, 15, 41) // 15:41 UTC
+    let ny = TimeZone(identifier: "America/New_York")! // EDT UTC-4 -> 11:41
+    let lon = TimeZone(identifier: "Europe/London")!  // BST UTC+1 -> 16:41
+    let entries: [(label: String, date: Date, tz: TimeZone)] = [
+        ("NYC", d, ny), ("LDN", d, lon),
+    ]
+    let std = ClockFormat.menuBarStandard(
+        places: entries, reference: TimeZone(identifier: "UTC")!,
+        use24Hour: false, showSeconds: false,
+        showName: true, showDay: false, showDate: false)
+    expect(std.contains("NYC") && std.contains("LDN"), "menubar standard has labels: \(std)")
+    expect(std.contains(" | "), "menubar standard uses ' | ' separator")
+    expect(std.contains("11:41 AM") && std.contains("4:41 PM"),
+           "menubar standard times NYC 11:41 / LDN 4:41, got \(std)")
+    let compact = ClockFormat.compactLines(std)
+    expect(compact.contains("\n") && !compact.contains(" | "), "compact splits on newlines: \(compact)")
+
+    // Preferences export/import round-trip (singleton; keep clock status item off).
+    MainActor.assumeIsolated {
+        let model = ClockModel.shared
+        ClockModel.clockMenuBarEnabled = false // avoid creating an NSStatusItem
+        let savedPlaces = model.places
+        model.places = [ClockPlace(name: "Testville", timeZoneID: "Europe/London", order: 0)]
+        model.settings.timeFormat24 = true
+        guard let json = model.exportPreferences() else {
+            expect(false, "exportPreferences returned nil")
+            return
+        }
+        model.places = []
+        model.settings.timeFormat24 = false
+        expect(model.importPreferences(json), "importPreferences should succeed")
+        expect(model.places.count == 1 && model.places.first?.name == "Testville",
+               "round-trip places, got \(model.places.map(\.name))")
+        expect(model.settings.timeFormat24 == true, "round-trip settings.timeFormat24")
+        // Deterministic re-export proves Codable fidelity.
+        expect(model.exportPreferences() == json, "re-export should be identical")
+        model.places = savedPlaces
+    }
+}
+
+private func runClockTimerBoundaryTests() {
+    // nextMinuteStart / nextSecondStart land exactly on boundaries.
+    let d = utcDate(2024, 6, 21, 15, 41) // 15:41:00 UTC
+    let plus37 = d.addingTimeInterval(37)
+    let nm = ClockFormat.nextMinuteStart(after: plus37)
+    expect(nm == utcDate(2024, 6, 21, 15, 42), "nextMinuteStart -> 15:42:00")
+    expect(nm.timeIntervalSince(plus37) > 0 && nm.timeIntervalSince(plus37) <= 60,
+           "nextMinuteStart within next 60s")
+    let ns = ClockFormat.nextSecondStart(after: plus37)
+    expect(ns == utcDate(2024, 6, 21, 15, 41).addingTimeInterval(38),
+           "nextSecondStart -> next whole second")
+    expect(ClockFormat.timerTolerance(interval: 60) == 6, "tolerance 10% of 60s")
+    expect(ClockFormat.timerTolerance(interval: 1) >= 0.05, "tolerance >= 0.05 for 1s")
+}
+
+private func runClockTests() {
+    runClockOffsetAndDayTests()
+    runClockSolarTests()
+    runClockTimeParserTests()
+    runClockSearchTests()
+    runClockCalendarTests()
+    runClockPrefsAndMenuBarTests()
+    runClockTimerBoundaryTests()
+}
+
 @main
 struct LinkTestRunner {
     static func main() {
@@ -758,6 +970,7 @@ struct LinkTestRunner {
         runPhaseAFeatureTests()
         runPhaseBFeatureTests()
         runAdaptiveAndIconCacheTests()
+        runClockTests()
         do {
             try runPayloadAndVersionTests()
             try runFileTransferSecurityTests()

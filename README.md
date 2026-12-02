@@ -18,6 +18,7 @@ Link is a private utility that keeps your Mac and Android phone in sync without 
   <tr>
     <td align="center"><img src="design/screenshots/mac-devices-light.png" width="300" alt="Link on macOS, Devices tab" /><br /><sub>Devices</sub></td>
     <td align="center"><img src="design/screenshots/mac-notifications-dark.png" width="300" alt="Link on macOS, Notifications" /><br /><sub>Notifications</sub></td>
+    <td align="center"><img src="design/screenshots/mac-clock-main-light.png" width="300" alt="Link Clock, world clock" /><br /><sub>Clock</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="design/screenshots/android-home-light.png" width="220" alt="Link on Android, Home" /><br /><sub>Home</sub></td>
@@ -58,6 +59,13 @@ Link is a private utility that keeps your Mac and Android phone in sync without 
 ### Wi-Fi
 - Share the Mac's current Wi-Fi password so the phone can join the same network.
 - Use the phone's personal hotspot for internet on the Mac when away from home.
+
+### Clock
+- A world clock in the menu bar with offline search across thousands of cities and time zones.
+- Scrub time forward or back with the time scroller, or type a moment like "9am tomorrow in Tokyo".
+- Pin chosen places' times in the menu bar, in standard or compact form.
+- Optional calendar with event dots, an upcoming list, join links for Zoom, Meet, Teams, Webex and FaceTime, and a one-minute meeting alert.
+- Set reminders in any place's time zone, and bind a global shortcut to toggle the panel.
 
 ---
 
@@ -168,5 +176,7 @@ design/        Design spec, screenshots, and icon sources
 ## Credits and license
 
 Link is based on [Bridge by badruddin-tasnim](https://github.com/badruddin-tasnim/bridge) (MIT License), extended with offline Bluetooth transport, fast-link file transfers, phone-internet sharing, and the features above.
+
+City data: [GeoNames](https://www.geonames.org/) (CC BY 4.0).
 
 Released under the [MIT License](LICENSE).
