@@ -216,6 +216,7 @@ final class LinkBluetoothRelay: NSObject, CBPeripheralManagerDelegate {
             }
         case .poweredOff, .resetting, .unauthorized, .unsupported:
             publishedPSM = nil
+            gattService = nil
             gattServiceAddAttempted = false
             advertisingRequested = false
             isAdvertising = false
@@ -291,6 +292,7 @@ final class LinkBluetoothRelay: NSObject, CBPeripheralManagerDelegate {
     func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
         if let error = error {
             NSLog("[LinkBluetooth] Failed to add GATT service: %@", "\(error)")
+            gattService = nil
             gattServiceAddAttempted = false
         }
         notifyStateChanged()
@@ -336,18 +338,21 @@ final class LinkBluetoothRelay: NSObject, CBPeripheralManagerDelegate {
     // MARK: - Internals (btQueue)
 
     private func ensureGATTService(peripheral: CBPeripheralManager) {
-        if gattService == nil {
-            let infoCharacteristic = CBMutableCharacteristic(
-                type: CBUUID(string: Self.infoCharUUID),
-                properties: [.read],
-                value: nil,
-                permissions: [.readable]
-            )
-            let svc = CBMutableService(type: CBUUID(string: Self.serviceUUID), primary: true)
-            svc.characteristics = [infoCharacteristic]
-            gattService = svc
-        }
-        guard !gattServiceAddAttempted, let svc = gattService else { return }
+        guard !gattServiceAddAttempted else { return }
+        // CoreBluetooth aborts the app if the same CBMutableService instance is
+        // added twice (e.g. after a Bluetooth reset on sleep/wake), so always
+        // clear what was registered and build a fresh service.
+        peripheral.removeAllServices()
+        gattService = nil
+        let infoCharacteristic = CBMutableCharacteristic(
+            type: CBUUID(string: Self.infoCharUUID),
+            properties: [.read],
+            value: nil,
+            permissions: [.readable]
+        )
+        let svc = CBMutableService(type: CBUUID(string: Self.serviceUUID), primary: true)
+        svc.characteristics = [infoCharacteristic]
+        gattService = svc
         gattServiceAddAttempted = true
         peripheral.add(svc)
     }
