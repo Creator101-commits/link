@@ -30,6 +30,13 @@ extension View {
     func popoverEntrance() -> some View {
         modifier(PopoverEntrance())
     }
+
+    /// Hides the keyboard focus ring that lands on the first button when a
+    /// popover opens.
+    @ViewBuilder
+    func noFocusRings() -> some View {
+        if #available(macOS 14.0, *) { focusEffectDisabled() } else { self }
+    }
 }
 
 /// Guarantees that only one menu-bar popover (Link or Clock) is open at a

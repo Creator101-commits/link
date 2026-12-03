@@ -26,10 +26,8 @@ struct ClockMenuView: View {
     @State private var searchQuery = ""
     @State private var searchResults: [ClockSearchResult] = []
     @State private var scrollerKeyMonitor: Any?
-    /// Fixed height for the main scroll area, computed once on open so the
-    /// popover never resizes when the selected day or month changes. nil in
-    /// snapshot mode (full content renders for the PNG).
-    @State private var scrollHeight: CGFloat? = nil
+    /// Measured height of the main scroll content.
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,11 +48,6 @@ struct ClockMenuView: View {
             }
             if !Self.snapshotMode {
                 installScrollerKeys()
-                // Fixed scroll height so the popover never resizes when the
-                // selected day or month changes.
-                let visibleH = NSScreen.main?.visibleFrame.height ?? 900
-                let pinned: CGFloat = model.settings.calendarEnabled ? 300 : 0
-                scrollHeight = min(max(visibleH - 160 - pinned, 160), 560)
                 if model.settings.calendarEnabled {
                     ensureCalendarAccess()
                 }
@@ -113,17 +106,25 @@ struct ClockMenuView: View {
             if calOn {
                 calendarPinned
             }
-            if let h = scrollHeight, calOn {
-                ScrollView {
-                    mainScrollContent(calOn: calOn)
-                }
-                .frame(height: h)
-            } else {
-                ScrollView {
-                    mainScrollContent(calOn: calOn)
-                }
+            ScrollView {
+                mainScrollContent(calOn: calOn)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: ClockContentHeightKey.self, value: g.size.height)
+                    })
             }
+            .frame(height: scrollFrameHeight(calOn: calOn))
+            .onPreferenceChange(ClockContentHeightKey.self) { contentHeight = $0 }
         }
+    }
+
+    /// Shrinks to the content and caps at what fits on screen, so a short
+    /// list leaves no empty gap and a long one scrolls. nil in snapshot mode
+    /// so the PNG renders full content.
+    private func scrollFrameHeight(calOn: Bool) -> CGFloat? {
+        if Self.snapshotMode { return nil }
+        let visibleH = NSScreen.main?.visibleFrame.height ?? 900
+        let cap = min(max(visibleH - 160 - (calOn ? 300 : 0), 160), 560)
+        return contentHeight > 0 ? min(contentHeight, cap) : cap
     }
 
     /// Ordered scroll content for the main page.
@@ -406,6 +407,7 @@ struct ClockMenuView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(width: 22)
+                .focusable(false)
             }
 
             if !cal.canReadEvents {
@@ -1059,7 +1061,7 @@ private struct MonthGrid: View {
                     .font(.caption2).buttonStyle(.plain).foregroundStyle(Color.accentColor)
             }
             LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(weekdaySymbols, id: \.self) { s in
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, s in
                     Text(s).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 ForEach(gridDays) { cell in
@@ -1435,4 +1437,9 @@ private class KeyCaptureView: NSView {
         _ = mods
         onCapture?(UInt32(event.keyCode), carbon)
     }
+}
+
+private struct ClockContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

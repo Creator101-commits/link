@@ -141,8 +141,12 @@ final class ClockStatusController: NSObject, NSPopoverDelegate {
             pop.delegate = self
             let content = AnyView(ClockMenuView()
                 .popoverEntrance()
+                .noFocusRings()
                 .frame(width: 360))
             clockHosting = NSHostingController(rootView: content)
+            if #available(macOS 13.0, *) {
+                clockHosting?.sizingOptions = [.preferredContentSize]
+            }
             pop.contentViewController = clockHosting
             popover = pop
         }
@@ -165,6 +169,7 @@ final class ClockStatusController: NSObject, NSPopoverDelegate {
             panel.isMovableByWindowBackground = true
             let content = ClockMenuView()
                 .popoverEntrance()
+                .noFocusRings()
                 .frame(width: 380)
             let host = NSHostingController(rootView: content)
             panel.contentViewController = host
