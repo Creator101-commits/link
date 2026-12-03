@@ -301,6 +301,18 @@ func injectClockState(_ screen: String) {
         ]
 
         switch screen {
+        case "clock-main":
+            // Calendar-first layout with access granted but no events, so the
+            // pinned month grid + empty day/upcoming cards show the new order.
+            model.settings.calendarEnabled = true
+            model.settings.upcomingEvents = true
+            model.settings.remindersEnabled = true
+            cal.authorizationStatus = .authorized
+            cal.reminderStatus = .authorized
+            cal.events = []
+            cal.reminders = []
+            cal.selectedDay = Date()
+            cal.visibleMonth = Date()
         case "clock-scroller":
             model.settings.scrollerEnabled = true
             model.setScroller(3 * 3600) // shifted +3h
@@ -354,17 +366,6 @@ func injectClockState(_ screen: String) {
     }
 }
 
-/// Renders the add-place search sheet standalone with a fixed "lon" query.
-private struct ClockSearchShot: View {
-    @State private var q = "lon"
-    @State private var res: [ClockSearchResult] = []
-    var body: some View {
-        AddPlaceSheet(query: $q, results: $res) { _ in }
-            .frame(width: 360, height: 460)
-            .background(Color(nsColor: .windowBackgroundColor))
-    }
-}
-
 // MARK: - Render window
 
 let appearance: NSAppearance.Name = (mode == "dark") ? .darkAqua : .aqua
@@ -379,11 +380,13 @@ if isClock {
 if #available(macOS 13.0, *) {
     hosting.sizingOptions = [.preferredContentSize]
 }
+let shotScreen = NSScreen.screens.first { $0.backingScaleFactor >= 2 } ?? NSScreen.main
 let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 360, height: 100),
     styleMask: [.borderless],
     backing: .buffered,
-    defer: false
+    defer: false,
+    screen: shotScreen
 )
 window.appearance = NSAppearance(named: appearance)
 window.backgroundColor = NSColor.windowBackgroundColor
@@ -401,7 +404,9 @@ hosting.view.layoutSubtreeIfNeeded()
 let fit = hosting.view.fittingSize
 let height = max(200, ceil(fit.height))
 window.setContentSize(NSSize(width: 360, height: height))
-window.center()
+if let f = shotScreen?.visibleFrame {
+    window.setFrameOrigin(NSPoint(x: f.midX - 180, y: max(f.minY, f.maxY - height)))
+}
 RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
 // Prefer a real on-screen capture (renders materials/vibrancy like the popover).

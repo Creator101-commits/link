@@ -19,7 +19,7 @@ final class ClockModel: ObservableObject {
         var showSunriseSunset = true
         var scrollerEnabled = true
         var scrollerRange: ClockFormat.ScrollerRange = .oneDay
-        var calendarEnabled = false
+        var calendarEnabled = true
         var upcomingEvents = true
         var remindersEnabled = false
         var meetingAlertEnabled = true

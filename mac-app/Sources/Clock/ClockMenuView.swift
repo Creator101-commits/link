@@ -11,41 +11,31 @@ struct ClockMenuView: View {
     static var snapshotShowSettings = false
     static var snapshotShowAddPlace = false
 
+    /// In-popover pages. Everything renders inline (no .sheet) so the
+    /// transient NSPopover never closes when the user interacts with the
+    /// calendar, forms, or search.
+    private enum ClockPage {
+        case main, settings, addPlace, newEvent, newReminder
+    }
+
     @ObservedObject private var model = ClockModel.shared
     @ObservedObject private var cal = ClockCalendar.shared
-    @State private var showAddPlace = false
-    @State private var showSettings = false
+    @State private var page: ClockPage = .main
     @State private var typedTime = ""
     @State private var typedError: String?
     @State private var searchQuery = ""
     @State private var searchResults: [ClockSearchResult] = []
-    @State private var showNewEvent = false
-    @State private var showReminder = false
     @State private var scrollerKeyMonitor: Any?
+    /// Fixed height for the main scroll area, computed once on open so the
+    /// popover never resizes when the selected day or month changes. nil in
+    /// snapshot mode (full content renders for the PNG).
+    @State private var scrollHeight: CGFloat? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Color.bridgeSeparator)
-            if showAddPlace {
-                addPlaceContent
-            } else {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        if showSettings {
-                            settingsPage
-                        } else {
-                            placesSection
-                            scrollerSection
-                            typedTimeSection
-                            if model.settings.calendarEnabled { calendarSection }
-                            if model.settings.upcomingEvents && cal.canReadEvents { upcomingSection }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                }
-            }
+            pageContent
             Divider().overlay(Color.bridgeSeparator)
             footer
         }
@@ -53,13 +43,18 @@ struct ClockMenuView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             model.setPopoverVisible(true)
-            if Self.snapshotShowSettings { showSettings = true }
+            if Self.snapshotShowSettings { page = .settings }
             if Self.snapshotShowAddPlace {
-                showAddPlace = true
+                page = .addPlace
                 searchQuery = "lon"
             }
             if !Self.snapshotMode {
                 installScrollerKeys()
+                // Fixed scroll height so the popover never resizes when the
+                // selected day or month changes.
+                let visibleH = NSScreen.main?.visibleFrame.height ?? 900
+                let pinned: CGFloat = model.settings.calendarEnabled ? 300 : 0
+                scrollHeight = min(max(visibleH - 160 - pinned, 160), 560)
                 if model.settings.calendarEnabled {
                     ensureCalendarAccess()
                 }
@@ -73,23 +68,91 @@ struct ClockMenuView: View {
             }
             ClockCityIndex.shared.unload()
         }
-        .sheet(isPresented: $showNewEvent) {
-            NewEventSheet()
+    }
+
+    // MARK: - Page content
+
+    @ViewBuilder
+    private var pageContent: some View {
+        switch page {
+        case .main:
+            mainContent
+        case .settings:
+            ScrollView {
+                settingsPage
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+        case .addPlace:
+            addPlaceContent
+        case .newEvent:
+            formScroll { NewEventForm(onClose: { page = .main }) }
+        case .newReminder:
+            formScroll { ReminderForm(onClose: { page = .main }) }
         }
-        .sheet(isPresented: $showReminder) {
-            ReminderSheet()
+    }
+
+    /// Scroll wrapper for the inline forms (New Event / New Reminder), padded
+    /// like the rest of the popover content.
+    @ViewBuilder
+    private func formScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            content()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
         }
+    }
+
+    /// The main page. When the calendar is enabled it stays pinned at the top
+    /// (header + month grid) and never scrolls away; the rest scrolls in a
+    /// fixed-height area so the popover keeps a stable size.
+    @ViewBuilder
+    private var mainContent: some View {
+        let calOn = model.settings.calendarEnabled
+        VStack(spacing: 0) {
+            if calOn {
+                calendarPinned
+            }
+            if let h = scrollHeight, calOn {
+                ScrollView {
+                    mainScrollContent(calOn: calOn)
+                }
+                .frame(height: h)
+            } else {
+                ScrollView {
+                    mainScrollContent(calOn: calOn)
+                }
+            }
+        }
+    }
+
+    /// Ordered scroll content for the main page.
+    @ViewBuilder
+    private func mainScrollContent(calOn: Bool) -> some View {
+        VStack(spacing: 10) {
+            if calOn {
+                if showDaySection { dayEventsSection }
+                if model.settings.upcomingEvents && cal.canReadEvents { upcomingSection }
+                placesSection
+                scrollerSection
+                typedTimeSection
+            } else {
+                placesSection
+                scrollerSection
+                typedTimeSection
+                if model.settings.upcomingEvents && cal.canReadEvents { upcomingSection }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 
     // MARK: - Header
 
     private var header: some View {
         HStack {
-            if showAddPlace || showSettings {
-                Button {
-                    showAddPlace = false
-                    showSettings = false
-                } label: {
+            if page != .main {
+                Button { page = .main } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -99,7 +162,7 @@ struct ClockMenuView: View {
             Label(headerTitle, systemImage: headerIcon)
                 .font(.headline)
             Spacer()
-            if !showAddPlace && !showSettings && model.scrollerOffset != 0 {
+            if page == .main && model.scrollerOffset != 0 {
                 Button("Back to now") { model.resetScroller() }
                     .font(.caption)
                     .buttonStyle(.plain)
@@ -111,15 +174,23 @@ struct ClockMenuView: View {
     }
 
     private var headerTitle: String {
-        if showAddPlace { return "Add place" }
-        if showSettings { return "Settings" }
-        return "Clock"
+        switch page {
+        case .main: return "Clock"
+        case .settings: return "Settings"
+        case .addPlace: return "Add place"
+        case .newEvent: return "New Event"
+        case .newReminder: return "New Reminder"
+        }
     }
 
     private var headerIcon: String {
-        if showAddPlace { return "plus.magnifyingglass" }
-        if showSettings { return "gearshape" }
-        return "clock"
+        switch page {
+        case .main: return "clock"
+        case .settings: return "gearshape"
+        case .addPlace: return "plus.magnifyingglass"
+        case .newEvent: return "calendar.badge.plus"
+        case .newReminder: return "bell.badge"
+        }
     }
 
     // MARK: - Footer
@@ -127,15 +198,13 @@ struct ClockMenuView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             footerButton(title: "Settings", systemName: "gearshape",
-                         active: showSettings) {
-                showAddPlace = false
-                showSettings.toggle()
+                         active: page == .settings) {
+                page = (page == .settings) ? .main : .settings
             }
-            .opacity(showSettings ? 0.6 : 1)
+            .opacity(page == .settings ? 0.6 : 1)
             footerButton(title: "Quit", systemName: "power") {
                 NSApp.terminate(nil)
             }
-            .opacity(showSettings ? 1 : 1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -167,7 +236,7 @@ struct ClockMenuView: View {
     private var addPlaceContent: some View {
         AddPlaceSheet(query: $searchQuery, results: $searchResults) { result in
             model.addPlace(result.toPlace(order: model.places.count))
-            showAddPlace = false
+            page = .main
             searchQuery = ""
             searchResults = []
         }
@@ -197,7 +266,7 @@ struct ClockMenuView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .frame(width: 22)
-                Button { showAddPlace = true } label: {
+                Button { page = .addPlace } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
@@ -313,17 +382,30 @@ struct ClockMenuView: View {
 
     // MARK: - Calendar
 
-    private var calendarSection: some View {
+    /// The pinned calendar header + month grid (or the access card). Lives
+    /// outside the ScrollView so it never scrolls away while the user picks a
+    /// day. Only mutates ClockCalendar state — nothing here activates another
+    /// app or window, so the transient popover stays open.
+    private var calendarPinned: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 SectionHeader(title: "CALENDAR")
                 Spacer()
-                Button { showNewEvent = true } label: {
+                Menu {
+                    Button { page = .newEvent } label: {
+                        Label("New Event", systemImage: "calendar.badge.plus")
+                    }
+                    Button { page = .newReminder } label: {
+                        Label("New Reminder", systemImage: "bell.badge.plus")
+                    }
+                } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                 }
-                .buttonStyle(.plain)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 22)
             }
 
             if !cal.canReadEvents {
@@ -333,14 +415,42 @@ struct ClockMenuView: View {
                              ? "Calendar access is off. Enable it in System Settings > Privacy & Security > Calendars."
                              : "Link needs calendar access to show events.")
                             .font(.caption).foregroundStyle(.secondary)
-                        Button("Allow Access") { ensureCalendarAccess() }
-                            .controlSize(.small)
+                        if cal.authorizationStatus == .notDetermined {
+                            Button("Allow Access") { ensureCalendarAccess() }
+                                .controlSize(.small)
+                        }
                     }
                 }
             } else {
                 LinkCard { MonthGrid() }
-                LinkCard { dayEventsList }
             }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+    }
+
+    /// Whether the selected-day events card has anything to show.
+    private var showDaySection: Bool {
+        cal.canReadEvents || (model.settings.remindersEnabled && cal.canReadReminders)
+    }
+
+    /// Header for the selected-day card: "Today"/"Tomorrow"/"Yesterday" or a
+    /// "Wed, Dec 3"-style date. SectionHeader uppercases it.
+    private var dayHeaderTitle: String {
+        let day = cal.selectedDay
+        let gcal = Calendar.current
+        if gcal.isDateInToday(day) { return "Today" }
+        if gcal.isDateInTomorrow(day) { return "Tomorrow" }
+        if gcal.isDateInYesterday(day) { return "Yesterday" }
+        let f = DateFormatter(); f.dateFormat = "EEE, MMM d"
+        return f.string(from: day)
+    }
+
+    /// The selected day's events + reminders card, inside the scroll area.
+    private var dayEventsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionHeader(title: dayHeaderTitle)
+            LinkCard { dayEventsList }
         }
     }
 
@@ -391,11 +501,21 @@ struct ClockMenuView: View {
         }
     }
 
+    /// Request calendar/reminder access only while the status is still
+    /// undecided — a granted/denied status never re-prompts. The system
+    /// permission dialog steals key focus and closes the transient popover,
+    /// so after a grant we ask the controller to re-show it.
     private func ensureCalendarAccess() {
-        Task {
-            _ = await cal.requestCalendarAccess()
-            if model.settings.remindersEnabled {
-                _ = await cal.requestReminderAccess()
+        if cal.authorizationStatus == .notDetermined {
+            Task {
+                let ok = await cal.requestCalendarAccess()
+                if ok { ClockStatusController.shared.reopenIfNeeded() }
+            }
+        }
+        if model.settings.remindersEnabled && cal.reminderStatus == .notDetermined {
+            Task {
+                let ok = await cal.requestReminderAccess()
+                if ok { ClockStatusController.shared.reopenIfNeeded() }
             }
         }
     }
@@ -955,7 +1075,7 @@ private struct MonthGrid: View {
 
     /// Weekday header letters ordered from the user's first weekday.
     private var weekdaySymbols: [String] {
-        var gcal = Calendar.current
+        let gcal = Calendar.current
         let names = ["S", "M", "T", "W", "T", "F", "S"] // index = weekday-1 (Sun=0)
         var out: [String] = []
         for i in 0..<7 {
@@ -966,17 +1086,16 @@ private struct MonthGrid: View {
     }
 
     /// Full grid: leading days from the previous month, the visible month, and
-    /// trailing days from the next, padded to whole weeks.
+    /// trailing days from the next. Always exactly 6 rows (42 cells) so the
+    /// popover never resizes when the month goes from 5 to 6 week rows.
     private var gridDays: [DayCell] {
-        var gcal = Calendar.current
+        let gcal = Calendar.current
         let comps = gcal.dateComponents([.year, .month], from: cal.visibleMonth)
         guard let firstOfMonth = gcal.date(from: comps) else { return [] }
-        let daysInMonth = gcal.range(of: .day, in: .month, for: firstOfMonth)?.count ?? 30
         // Columns start at firstWeekday; find how many leading cells precede the 1st.
         let firstWD = gcal.component(.weekday, from: firstOfMonth) // 1=Sun..7=Sat
         let lead = (firstWD - gcal.firstWeekday + 7) % 7
-        var total = lead + daysInMonth
-        total = Int(ceil(Double(total) / 7.0)) * 7
+        let total = 42
         guard let gridStart = gcal.date(byAdding: .day, value: -lead, to: firstOfMonth) else { return [] }
         var cells: [DayCell] = []
         cells.reserveCapacity(total)
@@ -1112,10 +1231,13 @@ private struct ReminderRow: View {
     }
 }
 
-// MARK: - New event + reminder sheets
+// MARK: - New event + reminder (inline pages)
 
-private struct NewEventSheet: View {
-    @Environment(\.dismiss) private var dismiss
+/// New Event form rendered inline in the popover (a .sheet would close the
+/// transient NSPopover). Date pickers use the field style so no popup window
+/// can steal focus.
+private struct NewEventForm: View {
+    let onClose: () -> Void
     @State private var title = ""
     @State private var start = Date()
     @State private var end = Date().addingTimeInterval(3600)
@@ -1130,10 +1252,11 @@ private struct NewEventSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Event").font(.headline)
-            TextField("Title", text: $title).textFieldStyle(.roundedBorder)
+            formField("Title", text: $title)
             DatePicker("Start", selection: $start)
+                .datePickerStyle(.field)
             DatePicker("End", selection: $end)
+                .datePickerStyle(.field)
             Picker("Alert", selection: $alertIndex) {
                 ForEach(0..<alertOptions.count, id: \.self) { i in Text(alertOptions[i].0).tag(i) }
             }
@@ -1141,11 +1264,17 @@ private struct NewEventSheet: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Cancel") { onClose() }
+                Button("Save") { save() }.buttonStyle(.borderedProminent)
             }
         }
-        .padding(16).frame(width: 340)
+    }
+
+    private func formField(_ label: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+            TextField(label, text: text).textFieldStyle(.roundedBorder)
+        }
     }
 
     private func save() {
@@ -1156,13 +1285,13 @@ private struct NewEventSheet: View {
             let err = await cal.createEvent(title: title, start: start, end: end,
                                             calendarID: cal.calendars.first?.calendarIdentifier,
                                             alertMinutes: alarm)
-            if let err = err { self.error = err } else { dismiss() }
+            if let err = err { self.error = err } else { onClose() }
         }
     }
 }
 
-private struct ReminderSheet: View {
-    @Environment(\.dismiss) private var dismiss
+private struct ReminderForm: View {
+    let onClose: () -> Void
     @State private var title = ""
     @State private var due = Date().addingTimeInterval(3600)
     @State private var placeIndex = 0
@@ -1172,9 +1301,12 @@ private struct ReminderSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Reminder").font(.headline)
-            TextField("Title", text: $title).textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Title").font(.system(size: 11)).foregroundStyle(.secondary)
+                TextField("Title", text: $title).textFieldStyle(.roundedBorder)
+            }
             DatePicker("Due", selection: $due)
+                .datePickerStyle(.field)
             Picker("Time zone", selection: $placeIndex) {
                 ForEach(Array(model.allPlaces.enumerated()), id: \.element.id) { i, p in
                     Text(p.displayLabel).tag(i)
@@ -1184,11 +1316,10 @@ private struct ReminderSheet: View {
             if let e = error { Text(e).font(.caption).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Cancel") { onClose() }
+                Button("Save") { save() }.buttonStyle(.borderedProminent)
             }
         }
-        .padding(16).frame(width: 340)
     }
 
     private func save() {
@@ -1196,7 +1327,7 @@ private struct ReminderSheet: View {
         let tz = placeIndex < places.count ? places[placeIndex].timeZone : nil
         Task {
             let err = await cal.createReminder(title: title, due: due, timeZone: tz)
-            if let err = err { self.error = err } else { dismiss() }
+            if let err = err { self.error = err } else { onClose() }
         }
     }
 }

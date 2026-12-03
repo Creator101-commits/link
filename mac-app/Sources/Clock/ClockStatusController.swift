@@ -204,6 +204,18 @@ final class ClockStatusController: NSObject, NSPopoverDelegate {
         refreshMenuBar()
     }
 
+    /// Re-show the Clock popover if it closed while a calendar/reminder
+    /// permission prompt held key focus (a transient popover resigns key and
+    /// closes). Called after an access request resolves granted; reloads
+    /// calendar data so the freshly-authorized events appear.
+    func reopenIfNeeded() {
+        guard statusItem != nil, !model.settings.pinned, !isPanelOpen else { return }
+        showPopover()
+        ClockCalendar.shared.refreshAuthorization()
+        if ClockCalendar.shared.canReadEvents { ClockCalendar.shared.loadEvents() }
+        if ClockCalendar.shared.canReadReminders { ClockCalendar.shared.loadReminders() }
+    }
+
     // MARK: - Menu bar text
 
     private func refreshMenuBar() {
