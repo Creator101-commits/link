@@ -181,4 +181,4 @@ City data: [GeoNames](https://www.geonames.org/) (CC BY 4.0).
 
 Released under the [MIT License](LICENSE).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, the wire protocol spec, and contribution guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, the wire protocol spec, and contribution guidelines. To report a vulnerability, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
