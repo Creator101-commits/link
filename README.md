@@ -180,3 +180,5 @@ Link is based on [Bridge by badruddin-tasnim](https://github.com/badruddin-tasni
 City data: [GeoNames](https://www.geonames.org/) (CC BY 4.0).
 
 Released under the [MIT License](LICENSE).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, the wire protocol spec, and contribution guidelines.
